@@ -67,6 +67,7 @@ If the cluster read fails, the previous run's results stay published and only
 interval: 6h                                  # time between runs (min 1m)
 defaults: {unit: minor, max_lines_behind: 1}
 exclude_namespaces: [kube-system, flux-system]  # not scanned for images
+include_workloads: [kube-system/metrics-server] # scanned despite an excluded namespace
 platform:                                     # all optional, these are the defaults
   kubernetes_endoflife: kubernetes
   talos_github: siderolabs/talos
@@ -94,6 +95,12 @@ that name. When several keys match, the longest wins field by field.
 dashboard row while never alerting). Image names are
 normalised: `docker.io/library/redis` is `redis`, `docker.io/grafana/grafana`
 is `grafana/grafana`.
+
+`include_workloads` entries are exact `namespace/name` pairs (no globs) and
+match a workload of any kind with that name; the rest of the namespace stays
+excluded. An entry that matches nothing is logged as a warning on every run.
+Included workloads are checked like any other: a chart-rendered one is EOL
+only.
 
 `tag_regex` must define a named group `v`; only tags matching the regex are
 considered, and the running tag must match too or the component is skipped.

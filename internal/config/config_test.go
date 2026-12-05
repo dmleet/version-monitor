@@ -84,12 +84,35 @@ func TestParseErrors(t *testing.T) {
 		"interval too short":              "interval: 10s\n",
 		"github_releases without owner":   "overrides:\n  x: {github_releases: radarr}\n",
 		"github_releases with path chars": "overrides:\n  x: {github_releases: \"a/b/../c\"}\n",
+		"include_workloads without ns":    "include_workloads: [metrics-server]\n",
+		"include_workloads empty name":    "include_workloads: [kube-system/]\n",
+		"include_workloads glob":          "include_workloads: [\"kube-system/*\"]\n",
 	}
 	for name, src := range bad {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: expected error", name)
 		} else if !strings.HasPrefix(err.Error(), "config:") {
 			t.Errorf("%s: error not prefixed: %v", name, err)
+		}
+	}
+}
+
+func TestScanned(t *testing.T) {
+	c, err := Parse([]byte("include_workloads: [kube-system/metrics-server]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		ns, name string
+		want     bool
+	}{
+		{"kube-system", "metrics-server", true}, // excluded namespace, included workload
+		{"kube-system", "coredns", false},       // rest of the namespace stays excluded
+		{"flux-system", "metrics-server", false},
+		{"monitoring", "grafana", true},
+	} {
+		if got := c.Scanned(tc.ns, tc.name); got != tc.want {
+			t.Errorf("Scanned(%s, %s) = %v, want %v", tc.ns, tc.name, got, tc.want)
 		}
 	}
 }

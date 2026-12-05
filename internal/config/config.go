@@ -35,8 +35,13 @@ type Config struct {
 	EOL []EOLEntry `yaml:"eol"`
 	// Overrides keyed by a glob matched against the component (see Match).
 	Overrides map[string]Override `yaml:"overrides"`
-	// ExcludeNamespaces are never scanned for images (lines-behind or EOL).
+	// ExcludeNamespaces are never scanned for images (lines-behind or EOL),
+	// except for the workloads named in IncludeWorkloads.
 	ExcludeNamespaces []string `yaml:"exclude_namespaces"`
+	// IncludeWorkloads lists "namespace/name" workloads that are scanned
+	// even though their namespace is excluded (e.g. kube-system/metrics-server).
+	// The name matches a workload of any kind.
+	IncludeWorkloads []string `yaml:"include_workloads"`
 
 	globs map[string]*regexp.Regexp // compiled override keys, built by Parse
 }
@@ -155,6 +160,12 @@ func Parse(b []byte) (*Config, error) {
 	}
 	if c.ExcludeNamespaces == nil {
 		c.ExcludeNamespaces = []string{"kube-system", "flux-system"}
+	}
+	for i, w := range c.IncludeWorkloads {
+		ns, name, ok := strings.Cut(w, "/")
+		if !ok || ns == "" || name == "" || strings.Contains(name, "/") || strings.Contains(w, "*") {
+			return nil, fmt.Errorf("config: include_workloads[%d] %q must be \"namespace/name\"", i, w)
+		}
 	}
 	for i, e := range c.EOL {
 		n := 0
@@ -315,6 +326,20 @@ func globRE(glob string) *regexp.Regexp {
 	}
 	sb.WriteString("$")
 	return regexp.MustCompile(sb.String())
+}
+
+// Scanned reports whether a workload's images are scanned: its namespace is
+// not excluded, or the workload is listed in include_workloads.
+func (c *Config) Scanned(namespace, name string) bool {
+	if !c.Excluded(namespace) {
+		return true
+	}
+	for _, w := range c.IncludeWorkloads {
+		if w == namespace+"/"+name {
+			return true
+		}
+	}
+	return false
 }
 
 // Excluded reports whether a namespace is excluded from image scanning.
