@@ -21,6 +21,7 @@ import (
 const testConfig = `
 defaults: {unit: minor, max_lines_behind: 1}
 exclude_namespaces: [kube-system, flux-system, longhorn-system]
+include_workloads: [kube-system/metrics-server]
 eol:
   - {product: kubernetes, source: kubernetes}
   - {product: flux, source: flux}
@@ -125,6 +126,7 @@ func newMonitor(t *testing.T, inv *cluster.Inventory) (*Monitor, *fakeRegistry, 
 		"lscr.io/linuxserver/radarr": {"6.4.4.10685-ls324", "6.3.0.10600-ls320", "6.2.0.10500-ls310", "6.1.1.10360-ls303", "nightly-6.5.0.1-ls1", "amd64-6.4.4.10685-ls324"},
 		"postgres":                   {"18.1-alpine3.23", "17.11-alpine3.23", "16.15-alpine3.24", "16.11-alpine3.23"},
 		"grafana/grafana":            {"13.3.0-distroless", "13.2.5-distroless"},
+		"registry.k8s.io/metrics-server/metrics-server": {"v0.9.0", "v0.8.1", "v0.8.0", "v0.7.2"},
 	}}
 	helm := &fakeHelm{srv: srv}
 	m := &Monitor{
@@ -181,6 +183,8 @@ func inventory() *cluster.Inventory {
 			{Kind: "StatefulSet", Namespace: "valheim", Name: "valheim", Images: []string{"ghcr.io/community-valheim-tools/valheim-server:sha-e36cbfb", "alpine@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6"}},
 			{Kind: "Deployment", Namespace: "longhorn-system", Name: "csi-attacher", Images: []string{"longhornio/csi-attacher:v4.10.0-20251226"}},
 			{Kind: "Deployment", Namespace: "kube-system", Name: "coredns", Images: []string{"registry.k8s.io/coredns/coredns:v1.14.7"}},
+			// Excluded namespace, but listed in include_workloads.
+			{Kind: "Deployment", Namespace: "kube-system", Name: "metrics-server", Images: []string{"registry.k8s.io/metrics-server/metrics-server:v0.8.1"}},
 			{Kind: "CronJob", Namespace: "radarr", Name: "dup", Images: []string{"lscr.io/linuxserver/radarr:6.1.1.10360-ls303"}},
 			{Kind: "Deployment", Namespace: "down", Name: "down", Images: []string{"example/unreachable:1.0.0"}},
 		},
@@ -214,17 +218,18 @@ func TestRun(t *testing.T) {
 		latest string
 		behind bool
 	}{
-		"helmrelease:longhorn-system/longhorn":                         {model.StatusOK, 3, "1.13.0", true},
-		"helmrelease:traefik/traefik":                                  {model.StatusOK, 2, "42.2.0", true}, // major unit via override
-		"helmrelease:x/from-oci":                                       {model.StatusError, 0, "", false},
-		"image:radarr/lscr.io/linuxserver/radarr":                      {model.StatusOK, 3, "6.4.4.10685-ls324", true},
-		"image:tandoor-recipes/postgres":                               {model.StatusOK, 0, "16.15-alpine3.24", false},
-		"image:beets/dmleet/beets-hermes":                              {model.StatusIgnored, 0, "", false},
-		"image:valheim/ghcr.io/community-valheim-tools/valheim-server": {model.StatusSkipped, 0, "", false},
-		"image:down/example/unreachable":                               {model.StatusError, 0, "", false},
-		"kubernetes:kubernetes":                                        {model.StatusOK, 2, "1.37.2", true},
-		"talos:talos":                                                  {model.StatusOK, 1, "v1.14.5", false},
-		"flux:flux":                                                    {model.StatusOK, 2, "v2.10.0", true},
+		"helmrelease:longhorn-system/longhorn":                            {model.StatusOK, 3, "1.13.0", true},
+		"helmrelease:traefik/traefik":                                     {model.StatusOK, 2, "42.2.0", true}, // major unit via override
+		"helmrelease:x/from-oci":                                          {model.StatusError, 0, "", false},
+		"image:radarr/lscr.io/linuxserver/radarr":                         {model.StatusOK, 3, "6.4.4.10685-ls324", true},
+		"image:tandoor-recipes/postgres":                                  {model.StatusOK, 0, "16.15-alpine3.24", false},
+		"image:beets/dmleet/beets-hermes":                                 {model.StatusIgnored, 0, "", false},
+		"image:valheim/ghcr.io/community-valheim-tools/valheim-server":    {model.StatusSkipped, 0, "", false},
+		"image:down/example/unreachable":                                  {model.StatusError, 0, "", false},
+		"image:kube-system/registry.k8s.io/metrics-server/metrics-server": {model.StatusOK, 1, "v0.9.0", false},
+		"kubernetes:kubernetes":                                           {model.StatusOK, 2, "1.37.2", true},
+		"talos:talos":                                                     {model.StatusOK, 1, "v1.14.5", false},
+		"flux:flux":                                                       {model.StatusOK, 2, "v2.10.0", true},
 	}
 	for id, w := range want {
 		got, ok := r[id]
@@ -237,11 +242,11 @@ func TestRun(t *testing.T) {
 		}
 	}
 	for _, absent := range []string{
-		"image:monitoring/grafana/grafana",              // helm-managed: EOL only
-		"image:monitoring/quay.io/kiwigrid/k8s-sidecar", // helm-managed
-		"image:longhorn-system/longhornio/csi-attacher", // excluded namespace
-		"image:kube-system/registry.k8s.io/coredns/coredns",
-		"image:valheim/alpine", // digest-only
+		"image:monitoring/grafana/grafana",                  // helm-managed: EOL only
+		"image:monitoring/quay.io/kiwigrid/k8s-sidecar",     // helm-managed
+		"image:longhorn-system/longhornio/csi-attacher",     // excluded namespace
+		"image:kube-system/registry.k8s.io/coredns/coredns", // excluded; include_workloads names only metrics-server
+		"image:valheim/alpine",                              // digest-only
 	} {
 		if _, ok := r[absent]; ok {
 			t.Errorf("%s should not be in results", absent)

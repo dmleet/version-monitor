@@ -129,7 +129,9 @@ func (m *Monitor) Run(ctx context.Context) (*model.Snapshot, error) {
 			log.Warn("eol lookup failed", "product", e.Product, "kind", e.Kind, "namespace", e.Namespace, "name", e.Name, "version", e.Version, "err", e.Err)
 		}
 	}
-	sort.Slice(snap.Results, func(i, j int) bool { return snap.Results[i].ID() < snap.Results[j].ID() })
+	// Stable: the same repository at two tags shares an ID, and those
+	// results keep inventory order instead of an arbitrary one.
+	sort.SliceStable(snap.Results, func(i, j int) bool { return snap.Results[i].ID() < snap.Results[j].ID() })
 	sort.Slice(snap.EOL, func(i, j int) bool {
 		a, b := snap.EOL[i], snap.EOL[j]
 		if a.Product != b.Product {
@@ -173,10 +175,12 @@ func (m *Monitor) components(inv *cluster.Inventory, log *slog.Logger) []model.C
 
 	type imgKey struct{ ns, repo, tag string }
 	seen := map[imgKey]int{}
+	included := map[string]bool{}
 	for _, w := range inv.Workloads {
-		if m.Config.Excluded(w.Namespace) {
+		if !m.Config.Scanned(w.Namespace, w.Name) {
 			continue
 		}
+		included[w.Namespace+"/"+w.Name] = true
 		for _, img := range w.Images {
 			repo, tag, _ := registry.Normalise(img)
 			if tag == "" {
@@ -194,6 +198,12 @@ func (m *Monitor) components(inv *cluster.Inventory, log *slog.Logger) []model.C
 				Kind: model.KindImage, Namespace: w.Namespace, Name: repo, Current: tag,
 				HelmManaged: w.HelmRelease != "", Source: model.Source{Image: repo},
 			})
+		}
+	}
+
+	for _, w := range m.Config.IncludeWorkloads {
+		if !included[w] {
+			log.Warn("include_workloads entry matches no workload", "workload", w)
 		}
 	}
 
